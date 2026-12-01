@@ -1387,6 +1387,7 @@ export async function createServices(
   supervisor.hostOps.setFseventsd(fileEvents);
   attachComputerNotices(homeDevices, {
     tasks,
+    moves: supervisor.moves,
     here: leftBehind,
     work: workDevices,
     notify: (wake) => notifyFirstmate(wake, "scheduled"),
