@@ -709,7 +709,7 @@ A closed task's Activity has no Now row, and a backlog parent that runs no progr
 `tasks.detail` declares `shared: true` (`src/shared/reads.ts`), so every reader of one task's record shares one read and one held value: the record card, its page, the Crewmate tab, the crew hover, a card's thread and the browser view.
 A reader that joins later takes the held value with no read, and an answer that says the same as the held one (`sameValue`) is delivered to no one, so the card and its page do not redraw on a change elsewhere in the fleet.
 A part takes its parent's key from the task list the window already holds (`taskKeyIndex.keyOf`) and reads the parent's record only once the list has been read and lacks it (`parentRecordWanted`).
-The record still waits for its page before it appears (INF-510).
+The record appears once it is ready: its record has loaded and its body frame has drawn, or Info's facts are drawn when they push that frame out of sight (`docs/renderer.md`).
 
 ## Notes
 
