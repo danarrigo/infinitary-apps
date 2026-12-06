@@ -1,6 +1,3 @@
-// The approved plan's two record checks: a part whose parent the task list
-// holds reads no parent record, and Activity starts with Now only while the
-// task is active.
 import type { TaskDetail } from "@shared/tasks";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";

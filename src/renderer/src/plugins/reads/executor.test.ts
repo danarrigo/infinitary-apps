@@ -602,4 +602,102 @@ describe("ReadExecutor", () => {
     expect(values.at(-1)).toEqual({ seq: 21, n: 2 });
     stop();
   });
+
+  it("retries when a reader joins after a failed re-read instead of handing out stale data", async () => {
+    const { fake, emit } = api();
+    let attempt = 0;
+    const read = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 2) throw new Error("boom");
+      return { id: "t1", status: "active" };
+    });
+    const executor = new ReadExecutor({ ...fake, read });
+    const firstValues: unknown[] = [];
+    const firstErrors: unknown[] = [];
+    const stopFirst = executor.subscribe(
+      "tasks.detail",
+      { id: "t1" },
+      { onValue: (v) => firstValues.push(v), onError: (e) => firstErrors.push(e) },
+    );
+    await flush();
+    expect(firstValues).toEqual([{ id: "t1", status: "active" }]);
+    // Trigger a re-read that fails, leaving the existing reader in an error state.
+    emit({ type: "turn_end", taskId: "t1" });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS * 2);
+    expect(firstErrors).toHaveLength(1);
+    // A late reader joining while failedSince is true triggers a retry instead of
+    // receiving the stale pre-failure value and leaving the first reader stuck.
+    const secondValues: unknown[] = [];
+    const stopSecond = executor.subscribe(
+      "tasks.detail",
+      { id: "t1" },
+      { onValue: (v) => secondValues.push(v), onError: () => {} },
+    );
+    await flush();
+    expect(secondValues).toEqual([]);
+    await vi.advanceTimersByTimeAsync(COALESCE_MS * 2);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(firstValues).toHaveLength(2);
+    expect(secondValues).toEqual([{ id: "t1", status: "active" }]);
+    stopFirst();
+    stopSecond();
+  });
+
+  it("delivers a matching valueFromPush and skips stale presentation repaints after a failed re-read", async () => {
+    const { fake, emit, push } = api();
+    const presentation = new Set<() => void>();
+    const catalog = {
+      "tasks.board": {
+        channel: "inf:tasks:board",
+        args: z.strictObject({}),
+        toRequest: () => [],
+        invalidate: {
+          presentation: true,
+          valueFromPush: "inf:tasks",
+          events: () => true,
+          sameValue: (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b),
+        },
+        description: "",
+      },
+    } as unknown as ConstructorParameters<typeof ReadExecutor>[1];
+    let attempt = 0;
+    const read = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 2) throw new Error("boom");
+      return { seq: 1 };
+    });
+    const values: unknown[] = [];
+    const errors: unknown[] = [];
+    const executor = new ReadExecutor(
+      {
+        ...fake,
+        read,
+        onPresentation: (listener) => {
+          presentation.add(listener);
+          return () => presentation.delete(listener);
+        },
+      },
+      catalog,
+    );
+    const stop = executor.subscribe(
+      "tasks.board",
+      {},
+      { onValue: (v) => values.push(v), onError: (e) => errors.push(e) },
+    );
+    await flush();
+    expect(values).toEqual([{ seq: 1 }]);
+    emit({ type: "turn_end", taskId: "t1" });
+    await vi.advanceTimersByTimeAsync(COALESCE_MS * 2);
+    expect(errors).toHaveLength(1);
+    // Presentation must not repaint the stale pre-failure value over the error.
+    for (const listener of presentation) listener();
+    expect(values).toHaveLength(1);
+    // A matching push is recovery news and must be delivered, clearing failedSince.
+    push("inf:tasks", { seq: 1 });
+    expect(values).toEqual([{ seq: 1 }, { seq: 1 }]);
+    // Once recovered, an identical push is deduplicated again.
+    push("inf:tasks", { seq: 1 });
+    expect(values).toHaveLength(2);
+    stop();
+  });
 });

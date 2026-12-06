@@ -236,7 +236,7 @@ export class ReadExecutor {
           // read still on its way is the only value coming: it lands, and
           // is presented for the stack as it is then. Dropping it left
           // every reader empty until a push arrived (INF-2526).
-          if (disposed || !hasValue) return;
+          if (disposed || !hasValue || failedSince) return;
           // Repaint held raw data in the same local hide/restore transition.
           // Neither seq nor the delta base changes, and late reads cannot
           // overwrite a newer local projection. Nothing is read again: a
@@ -264,7 +264,7 @@ export class ReadExecutor {
       // The push is the value: deliver it as it lands, no window, no read.
       detach.push(
         this.api.onPush(invalidate.valueFromPush, (payload) => {
-          if (disposed || (hasValue && sameValue?.(current, payload))) return;
+          if (disposed || (hasValue && !failedSince && sameValue?.(current, payload))) return;
           deliver(payload);
         }),
       );
@@ -278,7 +278,7 @@ export class ReadExecutor {
       detach.push(
         this.api.onPush(invalidate.deltaFromPush.channel, (payload) => {
           if (disposed) return;
-          const next = hasValue ? apply(current, payload) : null;
+          const next = hasValue && !failedSince ? apply(current, payload) : null;
           if (next === null) {
             schedule();
             return;
@@ -317,7 +317,7 @@ export class ReadExecutor {
         }
         if (first) {
           run();
-        } else if (hasValue) {
+        } else if (hasValue && !failedSince) {
           // The held value, handed over after subscribe returns as a read's
           // would be; skipped when a newer value reached this reader first.
           const joined = epoch;
