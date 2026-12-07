@@ -164,15 +164,17 @@ describe("FrameMountRegistry", () => {
 });
 
 describe("the frame scheme handler", () => {
-  const fonts = { "ui-latin.woff2": "/fonts/ui-latin.woff2" };
-  const pictures = () => ({ root: "/user/crewmates" });
+  const fontFile = join("/fonts", "ui-latin.woff2");
+  const fonts = { "ui-latin.woff2": fontFile };
+  const picturesRoot = join("/user", "crewmates");
+  const pictures = () => ({ root: picturesRoot });
   const picture = "t1-0123456789abcdef0123456789abcdef";
   const files: Record<string, Uint8Array> = {
-    "/fonts/ui-latin.woff2": new Uint8Array([1, 2, 3]),
-    [`/user/crewmates/t1/cards/${picture}.png`]: new Uint8Array([4, 5]),
-    [`/user/crewmates/t1/cards/${picture}.jpg`]: new Uint8Array([6]),
-    [`/user/crewmates/t1/cards/${picture}.webp`]: new Uint8Array([7]),
-    "/user/crewmates/t1/sessions/session.jsonl": new Uint8Array([8]),
+    [fontFile]: new Uint8Array([1, 2, 3]),
+    [join(picturesRoot, "t1", "cards", `${picture}.png`)]: new Uint8Array([4, 5]),
+    [join(picturesRoot, "t1", "cards", `${picture}.jpg`)]: new Uint8Array([6]),
+    [join(picturesRoot, "t1", "cards", `${picture}.webp`)]: new Uint8Array([7]),
+    [join(picturesRoot, "t1", "sessions", "session.jsonl")]: new Uint8Array([8]),
   };
   const read = async (path: string) => {
     const bytes = files[path];
