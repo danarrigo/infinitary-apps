@@ -25,6 +25,23 @@ const cardRequest = (script: string): DocumentMountRequest => ({
   kind: "card",
 });
 
+describe("scriptHash", () => {
+  it("hashes raw UTF-8 script bytes to a base64 SHA-256 CSP source without normalizing line endings", () => {
+    // Precomputed SHA-256 digests so FrameMountRegistry tests can read
+    // scriptHash as an owned source.
+    expect(scriptHash("")).toBe("sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=");
+    expect(scriptHash("window.__first = 1;\nwindow.__second = 2;\nwindow.__third = 3;")).toBe(
+      "sha256-Nby6f2klhnzTs4PFgksbngTaBL6A0WviU9J9Gx3GnBE=",
+    );
+    expect(scriptHash("window.__first = 1;\r\nwindow.__second = 2;\rwindow.__third = 3;")).toBe(
+      "sha256-+eF/zzSj/WMAW77SPPXTIU3Zrk31DaMnUvWZU/ap3m4=",
+    );
+    expect(scriptHash("const label = 'café';")).toBe(
+      "sha256-vsx1Gmud1fGmYN7aXzeyiFG6W3hNpTU0yCuBS62rcH0=",
+    );
+  });
+});
+
 describe("FrameMountRegistry", () => {
   it("serves a mounted template at a random url with its own hash-pinned CSP", () => {
     const ids = ["first", "second"];
