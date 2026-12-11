@@ -9,13 +9,13 @@ source:
   "#a-mac-copy-from-homebrew":
     "c6ad36d0920072a7"
   "#linux":
-    "584a86dc05deeb51"
+    "5bc654e57e7df6da"
   "#windows":
     "87eab9a58ad7fddf"
   "#stable-or-alpha":
     "0f0cd436ad84740e"
   "#your-other-computers-and-your-phone":
-    "f2fb39e7bda5cea6"
+    "20a1ca0ffe3a0b5e"
   "#remove-infinitary":
     "6e29f8f528dc984c"
   "#what-deletes-your-saved-work":
@@ -78,7 +78,7 @@ Homebrew beendet Infinitary, während es es ersetzt, öffne Infinitary also wied
 
 ## Linux {#linux}
 
-- **Ubuntu, Debian und Fedora**, aus dem .deb- oder .rpm-Paket: Drück **Installieren**.
+- **Ubuntu, Debian, Fedora und openSUSE**, aus dem .deb- oder .rpm-Paket: Drück **Installieren**.
   Infinitary lädt die neue Version herunter, prüft sie, sichert die Arbeit deiner Crew und fragt nach deinem Passwort, dann startet es wieder.
 - **Ein AppImage**: Drück **Installieren**.
   Infinitary ersetzt die AppImage-Datei durch die neue Version und startet wieder, ohne Passwort.
@@ -110,6 +110,7 @@ Ein Computer, den du hinzugefügt hast, wird von dem Computer aus aktualisiert, 
 Wenn er sich mit einer älteren Version verbindet, bekommt er die Version jenes Computers von selbst.
 Seine laufende Arbeit wird zuerst gespeichert und geht danach weiter.
 Wenn er sich nicht von selbst aktualisieren kann, etwa weil das Update dort nach einem Passwort fragt, fragt dich stattdessen eine Karte.
+Bis er aktualisiert ist, wartet eine Aufgabe, die dort die neuere Version braucht: Sie bleibt offen, die Aktivität sagt einmal, dass sie auf das Update jenes Computers wartet, und sie geht von selbst weiter, sobald er aktualisiert ist.
 In Einstellungen → **Geräte** zeigt ein Computer mit einer anderen Version in seiner Zeile **Angleichen**.
 Drück darauf, um ihn auf die Version dieses Computers zu bringen, ob diese Version neuer oder älter ist.
 
@@ -117,7 +118,8 @@ Die App, die auf einem Computer geöffnet ist, der deinen ersten Offizier steuer
 Wenn sie älter ist, holt sie sich diese Version von selbst und startet damit neu, sobald niemand sie dort benutzt.
 Ihre Zeile in Einstellungen → **Geräte** sagt, wie weit sie ist, und **App aktualisieren** holt die Version sofort.
 Worte, die dort getippt und noch nicht gesendet wurden, halten den Neustart auf, bis sie gesendet oder gelöscht sind.
-Wenn sich diese App nicht von selbst aktualisieren kann, etwa eine Kopie von Homebrew, sagen ihre Zeile und eine Karte, was dort zu tun ist.
+Eine Kopie von Homebrew führt ihr Homebrew-Upgrade aus, sobald Homebrew diese Version anbietet, und ein AppImage ersetzt seine Datei.
+Wenn sich diese App nicht von selbst aktualisieren kann, etwa eine Kopie aus einem .deb- oder .rpm-Paket, das nach einem Passwort fragt, sagen ihre Zeile und eine Karte, was dort zu tun ist.
 
 Von einem Computer aus, der deinen ersten Offizier steuert, kannst du auch den Computer aktualisieren, auf dem dein erster Offizier lebt.
 Einstellungen → **Allgemein** hat eine Zeile für Infinitary auf jenem Computer.

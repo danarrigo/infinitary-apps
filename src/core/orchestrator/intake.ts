@@ -13,6 +13,7 @@ import {
 } from "@shared/routingPolicy";
 import { tagExpressionRefusal } from "@shared/tagExpression";
 import { shortTaskTitle, taskTitleRefusal } from "@shared/taskTitle";
+import { keepAppToolMentions, renderKeptAppToolMentions } from "../axi/appToolWords";
 import type { MessageFile } from "../overflow";
 import { NOTHING_SPAWNED, type ReviewAssigned } from "../pi/crewTools";
 import { programShape } from "../program/programRunner";
@@ -24,6 +25,7 @@ import type { TaskLinkType } from "../storage/taskLinkStore";
 import type { TaskGate, TaskRecord, TaskStartPolicy } from "../storage/taskRecords";
 import { eventStartWait } from "../tasks/queueWait";
 import {
+  MERGE_FROM_START_AT_APPROVAL,
   MOMENT_TAG_WITHOUT_TAG,
   MOMENT_WITHOUT_SIDE_EFFECT,
   needsMergeKeys,
@@ -57,11 +59,14 @@ import type { Reviews } from "./reviews";
 import type { SettleOwners } from "./settleOwners";
 import { describeStatus } from "./settleService";
 import { workspaceOf } from "./taskClose";
+import { INTO_PERSONAL_REFUSAL } from "./taskInto";
 import type { TaskPlacement } from "./taskPlacement";
+import { unknownRepoRefusal } from "./unknownRepoRefusal";
 import { limitWaitFor } from "./useOnHold";
 import {
   type EscalationPlan,
   handOffShape,
+  mergeFromWaits,
   resolveEscalation,
   UNSAFE_DATA_READER_ANSWERS,
   UNSAFE_DATA_READER_ANSWERS_RULE,
@@ -309,6 +314,8 @@ export class TaskIntake {
         : input.intent;
     const inheritedDeliveryAsk =
       input.shape?.delivery_ask ?? escalation?.previous.shape?.delivery_ask;
+    // A fresh attempt goes into the branch the one it replaces went into.
+    const inheritedInto = input.shape?.into ?? escalation?.previous.shape?.into;
     const placement = this.resolveGraphPlacement(
       personalRepo
         ? { ...input, repoId: personalRepo.id }
@@ -325,8 +332,14 @@ export class TaskIntake {
               ...((input.parent ?? escalation.previous.parentId)
                 ? { parent: input.parent ?? escalation.previous.parentId ?? undefined }
                 : {}),
-              ...(inheritedDeliveryAsk
-                ? { shape: { ...input.shape, delivery_ask: inheritedDeliveryAsk } }
+              ...(inheritedDeliveryAsk || inheritedInto
+                ? {
+                    shape: {
+                      ...input.shape,
+                      ...(inheritedDeliveryAsk ? { delivery_ask: inheritedDeliveryAsk } : {}),
+                      ...(inheritedInto ? { into: inheritedInto } : {}),
+                    },
+                  }
                 : {}),
             }
           : input,
@@ -355,13 +368,17 @@ export class TaskIntake {
         placement.personal || folder || shaped.deliverable !== "change"
           ? undefined
           : placement.delivery;
+      // An escalation's brief is kept whole for its reader, whose words are
+      // known only once its conversation opens.
       return escalation
-        ? renderEscalationBrief(
-            intent,
-            delivery,
-            escalation.facts,
-            personal ? { ...personal, ongoing: shaped.ongoing } : undefined,
-            folder,
+        ? keepAppToolMentions(() =>
+            renderEscalationBrief(
+              intent,
+              delivery,
+              escalation.facts,
+              personal ? { ...personal, ongoing: shaped.ongoing } : undefined,
+              folder,
+            ),
           )
         : renderIntentBrief(
             intent,
@@ -388,8 +405,14 @@ export class TaskIntake {
       runsOnAsk &&
       this.host.placement.placeRefusal(`"${title}"`, { repoId: boundRepoId }, runsOnAsk);
     if (runsOnRefused) throw new Error(`${NOTHING_SPAWNED} ${runsOnRefused}`);
-    const handOff = handOffShape(this.options.tasks, input.shape, boundRepoId);
+    const handOff = handOffShape(
+      this.options.tasks,
+      inheritedInto ? { ...input.shape, into: inheritedInto } : input.shape,
+      boundRepoId,
+    );
     if ("refused" in handOff) throw new Error(`${NOTHING_SPAWNED} ${handOff.refused}`);
+    if (handOff.into && placement.personal)
+      throw new Error(`${NOTHING_SPAWNED} ${INTO_PERSONAL_REFUSAL}`);
     // The personal workspace's files are the captain's own: a reader runs in
     // another project, or with none in an empty folder of its own.
     if (input.shape?.unsafe_data_reader && placement.personal)
@@ -600,11 +623,12 @@ export class TaskIntake {
     // record, so its later turns keep the same scope.
     const passedHead =
       builder.delivery?.reviewVerdict === "pass" ? builder.delivery.reviewSha : undefined;
-    const brief = renderReviewBrief(
-      intent,
-      delivery,
-      passedHead ? { ...facts, passedHead } : facts,
+    // Kept for its reader: the reviewer's conversation names the app's tools
+    // in its own words, known only once it opens (docs/axi-commands.md).
+    const brief = keepAppToolMentions(() =>
+      renderReviewBrief(intent, delivery, passedHead ? { ...facts, passedHead } : facts),
     );
+    const told = renderKeptAppToolMentions(brief, "tools");
     const taskId = randomUUID().slice(0, 8);
     const title = shortTaskTitle(`Review: ${builder.title}`);
     // The host establishes the kind: a review is never classified, and its
@@ -631,7 +655,7 @@ export class TaskIntake {
       : await reviewPick(this.options, this.host.placement, {
           builder,
           reviewId: taskId,
-          brief,
+          brief: told,
           shape: asked,
           route,
           started: input.behind ? "first-mate" : "click",
@@ -645,7 +669,7 @@ export class TaskIntake {
     // Use on reads the review as a task of its builder's project before its row is filed.
     expectTaskProject(this.options.tasks, taskId, builder.projectId ?? null);
     const routed = await this.host.placement
-      .routeTask(taskId, brief, shape, builder.deviceId ?? null, route, (routed) => {
+      .routeTask(taskId, told, shape, builder.deviceId ?? null, route, (routed) => {
         // A review never runs on another model than the one the captain
         // named: it has no queue to wait in, so nothing starts and the
         // first mate asks, as a start's named-model wait does.
@@ -692,6 +716,7 @@ export class TaskIntake {
         this.options.tasks.delivery.recordChangeEvidence(taskId, {
           headSha,
           ...(facts.changeReading ? { reviewChange: facts.changeReading } : {}),
+          ...(facts.changeLines ? { reviewLines: facts.changeLines } : {}),
           ...(passedHead ? { passedHead } : {}),
           validationAssignment: validationAssignment(builder.delivery?.liveValidation, headSha),
         });
@@ -813,6 +838,9 @@ export class TaskIntake {
     const title = input.title.trim() || shortTaskTitle(input.intent.goal || "Task");
     const handOff = handOffShape(this.options.tasks, input.shape, placement.repoId);
     if ("refused" in handOff) throw new TaskGraphRefusal(`Nothing was filed. ${handOff.refused}`);
+    if (handOff.into && placement.personal)
+      // i18n-exempt: served to the first mate's tool, never shown to a person
+      throw new TaskGraphRefusal(`Nothing was filed. ${INTO_PERSONAL_REFUSAL}`);
     const program = input.shape?.program
       ? programShape(input.shape, placement.personal, this.options.programProcess)
       : undefined;
@@ -822,6 +850,9 @@ export class TaskIntake {
     if (sideEffect && startAt)
       // i18n-exempt: served to the first mate's tool, never shown to a person
       throw new TaskGraphRefusal(`Nothing was filed. ${SIDE_EFFECT_START_AT_APPROVAL}`);
+    if (handOff.merge_from && startAt)
+      // i18n-exempt: served to the first mate's tool, never shown to a person
+      throw new TaskGraphRefusal(`Nothing was filed. ${MERGE_FROM_START_AT_APPROVAL}`);
     const moment = input.shape?.side_effect_moment;
     if (moment && !sideEffect)
       // i18n-exempt: served to the first mate's tool, never shown to a person
@@ -1005,9 +1036,7 @@ export class TaskIntake {
     if (input.repoId) {
       const repo = this.options.repos.get(input.repoId);
       if (!repo) {
-        throw new Error(
-          `Unknown repo_id "${input.repoId}". Use a repo_id from the context block, or omit it for the default workspace.`,
-        );
+        throw new Error(unknownRepoRefusal(input.repoId, this.options.repos));
       }
       repoId = repo.id;
     }
@@ -1015,7 +1044,10 @@ export class TaskIntake {
     const folder = input.shape?.in_folder ? this.folderWorkOf(repo, input.shape) : undefined;
     const delivery = this.resolveSpawnDelivery(repo, input.intent, input.shape);
     const blockedBy = [
-      ...new Set((input.blockedBy ?? []).map((ref) => this.resolveTaskRef(ref, "blocked_by").id)),
+      ...new Set([
+        ...(input.blockedBy ?? []).map((ref) => this.resolveTaskRef(ref, "blocked_by").id),
+        ...mergeFromWaits(this.options.tasks, input.shape?.merge_from),
+      ]),
     ];
     return {
       repoId,

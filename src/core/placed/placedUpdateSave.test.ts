@@ -16,6 +16,7 @@ import { Computers } from "../devices/computers";
 import { ComputerWorkSaves } from "../devices/computerWorkSaves";
 import { pauseTasksFor, saveThereFor } from "../devices/saveThere";
 import { QUIT_SETTLE_MS } from "../orchestrator/crewRuntime";
+import type { SaveThere } from "../orchestrator/crewUpdates";
 import { renderWake } from "../orchestrator/wakes";
 import { RESTART_RESUMED_WORDS } from "../tasks/recordActivity";
 
@@ -396,6 +397,7 @@ describe("a computer that runs work saving its crew's work before its update", (
       // The computer's connection, which refuses a second save there: Update now
       // cuts from here, so a second save asked there is the failure, said at once.
       let saveOrders = 0;
+      const asks = vi.spyOn(home.devices, "ask");
       const link: Parameters<typeof pauseTasksFor>[0] = {
         ask: async (deviceId, order, args, options) => {
           if (order === WORK_SAVE_ORDER && ++saveOrders > 1)
@@ -434,6 +436,8 @@ describe("a computer that runs work saving its crew's work before its update", (
           await asked.pause?.(() => {
             throw new Error("That computer is out of reach.");
           });
+          // RemoteLogin asks the save again while its copy moves: past a cut, nothing is held there to ask.
+          asked.stillSaving?.();
           installed.push(deviceId);
           progress.open();
           await expect.poll(() => home.tasks.get("t-password")?.activity).toBe("idle");
@@ -477,6 +481,8 @@ describe("a computer that runs work saving its crew's work before its update", (
       updating = computers.update(at.deviceId, { now: true, password });
       await updating;
       expect(installed).toEqual([at.deviceId]);
+      // Only the first save asked the computer to save: nothing asked it again past the cut.
+      expect(asks.mock.calls.filter(([, order]) => order === WORK_SAVE_ORDER)).toHaveLength(1);
       expect(
         computers.list().find((entry) => entry.id === at.deviceId)?.updateLetGo,
       ).toBeUndefined();
@@ -489,6 +495,96 @@ describe("a computer that runs work saving its crew's work before its update", (
         renderWake({ facts: { kind: "turn-resumed", stopped: "update", computer } }),
       );
       expect(home.inbox.allFor("t-password")).toEqual([]);
+    } finally {
+      progress.open();
+      await updating?.catch(() => {});
+    }
+  });
+
+  it("keeps the save there holding through a Remote Login copy slower than the computer's wait, and carries the stopped turn on once after", async () => {
+    const progress = holdingProgress();
+    const logged: string[] = [];
+    let updating: Promise<unknown> | undefined;
+    try {
+      // The computer lets its save go after 1.5 s of its home asking nothing, six asks' worth.
+      const at = await world(undefined, {
+        tools: progress.tools,
+        remoteLogin: "sam@mini.local",
+        updateReturnMs: 1_500,
+        computerLog: (line) => logged.push(line),
+      });
+      model([
+        { tools: [{ name: "note_progress", args: { text: "Checking the footer." } }] },
+        { text: "Picked the footer up again." },
+      ]);
+      const requests = api.requests.length;
+      await at.start("t-slow");
+      await progress.reached;
+      const home = at.home();
+      const viewOf = () =>
+        at
+          .pairing()
+          .list()
+          .find((entry) => entry.id === at.deviceId);
+      const computer = viewOf()?.name;
+      const asks = vi.spyOn(home.devices, "ask");
+      const saveOrders = () =>
+        asks.mock.calls.filter(([, order]) => order === WORK_SAVE_ORDER).length;
+      let askedDuringCopy = 0;
+      const computers = new Computers({
+        pairing: at.pairing(),
+        work: home.devices,
+        tasks: home.tasks,
+        repos: home.repos,
+        stopTasks: async () => {},
+        bringHome: async () => {},
+        pauseTasks: pauseTasksFor(home.devices, home.supervisor.updates),
+        resumeTasks: (deviceId) => home.supervisor.updates.resumeAfterUpdate(deviceId),
+        schedule: (ms, run) => {
+          const timer = setTimeout(run, ms);
+          return () => clearTimeout(timer);
+        },
+        // RemoteLogin's own copy (remoteLogin.ts) asks the save again on its
+        // `stillSaving` while the copy moves; this copy takes 2 s.
+        updateOverRemoteLogin: async (deviceId, asked) => {
+          const paused = asked?.pause?.(() => {
+            throw new Error("That computer is out of reach.");
+          });
+          await expect
+            .poll(() => home.inbox.allFor("t-slow").map((row) => row.facts?.kind))
+            .toEqual(["turn-resumed"]);
+          progress.open();
+          await paused;
+          const saved = saveOrders();
+          for (let round = 0; round < 8; round++) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+            asked?.stillSaving?.();
+          }
+          askedDuringCopy = saveOrders() - saved;
+          await at.restartComputer();
+          await at.inReach("t-slow");
+          return viewOf() as DeviceView;
+        },
+        emit: () => {},
+        onProblem: () => {},
+        now: Date.now,
+        bootedAt: () => 0,
+        home: { contract: aheadOf(PROTOCOL_VERSION) },
+      });
+
+      updating = computers.update(at.deviceId, {});
+      await updating;
+      expect(askedDuringCopy).toBe(8);
+      // The computer never let its save go, so nothing new started there while the copy moved.
+      expect(logged.filter((line) => line.includes("did not update it after saving"))).toEqual([]);
+      await expect
+        .poll(() => home.tasks.get("t-slow")?.outcome)
+        .toBe("Picked the footer up again.");
+      // One turn before the save and one carry-on turn, which starts with why it stopped.
+      expect(api.requests.length - requests).toBe(2);
+      expect(said(api.requests.at(-1))).toContain(
+        renderWake({ facts: { kind: "turn-resumed", stopped: "update", computer } }),
+      );
     } finally {
       progress.open();
       await updating?.catch(() => {});
@@ -761,4 +857,113 @@ describe("a computer that runs work saving its crew's work before its update", (
       await pausing;
     }
   });
+
+  // INF-11585, the captain's ask: a computer from before
+  // `work-update-save-past-let-go` may never answer its save once its turns
+  // stopped (INF-11578), so its home goes on once no turn runs there, as
+  // Update now would, and stops asking that save.
+  it("goes on once the stopped turn's end is here when an older computer's save never answers, and carries it on once after", async () => {
+    const progress = holdingProgress();
+    const at = await world(undefined, {
+      tools: progress.tools,
+      changes: CONTRACT_CHANGES.names.filter((name) => name !== "work-update-save-past-let-go"),
+    });
+    model([
+      { tools: [{ name: "note_progress", args: { text: "Checking the footer." } }] },
+      { text: "Picked the footer up again." },
+    ]);
+    const requests = api.requests.length;
+    await at.start("t-older-save");
+    await progress.reached;
+    const home = at.home();
+    const real = saveThereFor(home.devices, at.deviceId);
+    if (!real) throw new Error("The computer saves its own work.");
+    expect(real.mayWaitPastTurns).toBe(true);
+    const { there, withdrawn } = neverAnswering(real);
+    let saved: string | undefined;
+    const saving = home.supervisor.updates.pauseForUpdate(at.deviceId, {
+      signal: new AbortController().signal,
+      there,
+    });
+    void saving.then((outcome) => {
+      saved = outcome;
+    });
+    await expect.poll(() => at.ordered).toContain(WORK_SAVE_ORDER);
+    // The call there still runs, so it does not go on yet.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(saved).toBeUndefined();
+
+    progress.open();
+    expect(await saving).toBe("saved");
+    // The call kept its result, the turn's end is here, and the save is no longer asked.
+    expect(progress.finished()).toBe(1);
+    expect(home.tasks.get("t-older-save")?.activity).toBe("idle");
+    expect(withdrawn()).toBe(true);
+
+    await at.restartComputer();
+    await at.inReach("t-older-save");
+    home.supervisor.updates.resumeAfterUpdate(at.deviceId);
+    await expect
+      .poll(() => home.tasks.get("t-older-save")?.outcome)
+      .toBe("Picked the footer up again.");
+    expect(api.requests.length - requests).toBe(2);
+    expect(home.events.some((event) => event.type === "turn_failed")).toBe(false);
+  });
+
+  // The other side: a computer with the change is waited for until its save answers.
+  it("waits for the save of a computer with the change after its turns ended, until Update later", async () => {
+    const progress = holdingProgress();
+    const at = await world(undefined, { tools: progress.tools });
+    model([
+      { tools: [{ name: "note_progress", args: { text: "Checking the footer." } }] },
+      { text: "Fixed the footer." },
+    ]);
+    await at.start("t-new-save");
+    await progress.reached;
+    const home = at.home();
+    const real = saveThereFor(home.devices, at.deviceId);
+    if (!real) throw new Error("The computer saves its own work.");
+    expect(real.mayWaitPastTurns).toBeUndefined();
+    const { there } = neverAnswering(real);
+    const later = new AbortController();
+    let saved: string | undefined;
+    const saving = home.supervisor.updates.pauseForUpdate(at.deviceId, {
+      signal: later.signal,
+      there,
+    });
+    void saving.then((outcome) => {
+      saved = outcome;
+    });
+    progress.open();
+    await expect.poll(() => home.tasks.get("t-new-save")?.activity).toBe("idle");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(saved).toBeUndefined();
+    later.abort();
+    expect(await saving).toBe("withdrawn");
+  });
 });
+
+/**
+ * The computer's own save, whose answer never comes back once it saved:
+ * as an older computer's save waits on events it let go of. `withdrawn`
+ * says whether the home stopped asking it.
+ */
+function neverAnswering(real: SaveThere): { there: SaveThere; withdrawn: () => boolean } {
+  let withdrawn = false;
+  return {
+    there: {
+      ...real,
+      save: async (signal) => {
+        signal.addEventListener("abort", () => {
+          withdrawn = true;
+        });
+        await real.save(signal);
+        return await new Promise<never>((_resolve, reject) => {
+          if (signal.aborted) reject(signal.reason);
+          else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      },
+    },
+    withdrawn: () => withdrawn,
+  };
+}

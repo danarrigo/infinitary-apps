@@ -10,13 +10,14 @@ import {
   awayWord,
   type DeviceView,
   deviceConnecting,
-  deviceLabel,
   deviceRunsWork,
+  isPhoneSystem,
   LINK_SAY,
   namesInWords,
   reachFrom,
   sharedVersion,
   userDisplayName,
+  wordedDeviceLabel,
 } from "../../../shared/devices";
 import { PLATFORM_ATTRIBUTE } from "../../../shared/platform";
 import { catalogEntry } from "../../../shared/providers";
@@ -198,7 +199,7 @@ export const DEVICE_ROW_WORDS = {
 
 /** The words of Remove's question (design skill `components/devices/DevicesTab`, "Remove"). */
 export function removeLines(device: DeviceView): [string, ...string[]] {
-  const label = deviceLabel(device);
+  const label = wordedDeviceLabel(device);
   if (!deviceRunsWork(device.kind))
     return [m.settingsDevicesRemoveCutOff({ device: label }), m.settingsDevicesRemoveNewLink()];
   const runs = device.runs ?? [];
@@ -274,7 +275,7 @@ function seenWords(device: DeviceView, now: number): string {
  * project held to this computer's chip.
  */
 function whatDevice(device: DeviceView): string {
-  return device.chip && device.system !== "ios"
+  return device.chip && !isPhoneSystem(device.system)
     ? `${aDevice(device)} · ${chipWords(device.chip, device.system)}`
     : aDevice(device);
 }
@@ -304,8 +305,9 @@ export function deviceIdentity(device: DeviceView, now: number): string {
   }
   // A Mac added by its address is named by it (components/devices/DevicesTab).
   if (device.remoteLogin) return `${whatDevice(device)} · ${device.remoteLogin}${tail}`;
-  const reached =
-    device.reachedOn === "local"
+  const reached = device.tailscaleCaller
+    ? m.settingsDevicesReachedTailscaleAs({ name: device.tailscaleCaller })
+    : device.reachedOn === "local"
       ? WAYS_WORDS.reachedLocal
       : device.reachedOn === "private"
         ? WAYS_WORDS.reachedPrivate
@@ -326,13 +328,7 @@ function ownNamePart(device: DeviceView): string {
 }
 
 /** What a row's ⋯ menu offers, in its order: Rename, the rarely used actions, then Remove. */
-export type RowAct =
-  | "rename"
-  | "address"
-  | "home-move"
-  | "standby-ready"
-  | "standby-keep"
-  | "remove";
+export type RowAct = "rename" | "address" | "remove";
 
 /**
  * The one status on a device's head, in its most exact words (design skill
@@ -421,7 +417,7 @@ export function deviceSummary(device: DeviceView, signIns: DeviceSignIns | undef
 export function updateWorkLine(device: DeviceView): string | null {
   const work = deviceRunsWork(device.kind) ? device.updateWork : undefined;
   if (!work) return null;
-  const name = deviceLabel(device);
+  const name = wordedDeviceLabel(device);
   if (work.state === "resuming") return m.devicesUpdateResuming({ device: name });
   const saving = [
     m.devicesUpdateSaving({ device: name }),
@@ -522,7 +518,7 @@ export function wayBack(device: DeviceView): { label: string; does: DeviceMake }
 export function heldLine(device: DeviceView): string | null {
   if (!deviceRunsWork(device.kind) || device.inReach || device.otherVersion) return null;
   if (!device.heldOnLocalNetwork) return null;
-  return m.settingsDevicesHeldLine({ device: deviceLabel(device) });
+  return m.settingsDevicesHeldLine({ device: wordedDeviceLabel(device) });
 }
 
 /**
@@ -538,7 +534,7 @@ export function workSetupLine(device: DeviceView): string | null {
   if (!setup || device.inReach) return null;
   return device.heldOnLocalNetwork && setup.reason === "local-network"
     ? null
-    : workSetupWords(deviceLabel(device), setup);
+    : workSetupWords(wordedDeviceLabel(device), setup);
 }
 
 /** Whether a Mac's row offers Fix it: its window is connected and its work cannot be set up. */

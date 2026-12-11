@@ -54,7 +54,13 @@ export type CommandRisk = "view" | "edit" | "navigate" | "close";
 
 /** A Settings section a build may not offer, and whether this one does; one unread is not offered. */
 export type CommandSection = "devices" | "secrets";
-export type CommandSections = Partial<Record<CommandSection, boolean>>;
+export type CommandSections = Partial<Record<CommandSection, boolean>> & {
+  browserDisabled?: boolean;
+};
+
+export function isBrowserCommand(id: string): boolean {
+  return id === "cards.show-browser" || id.startsWith("browser.");
+}
 
 export type KeyboardCommand = {
   /** What the command does, in the words a person reads in a list of commands. */
@@ -556,6 +562,35 @@ export const KEYBOARD_COMMANDS = {
     risk: "view",
     keys: [{ key: "u", meta: true, shift: true }],
   },
+  // The stage's views in their row, list, stack and conversation
+  // (docs/renderer.md, "The center views"). On a Ctrl system Ctrl+Alt and
+  // an arrow is the desktop's (`systemChord`), so there they have no key.
+  "views.left": {
+    get label() {
+      return m.commandViewsLeft();
+    },
+    get searchWords() {
+      return searchWords(m.commandViewsLeftWords());
+    },
+    scope: "window",
+    runs: "shell",
+    repeat: false,
+    risk: "view",
+    keys: [{ key: "ArrowLeft", meta: true, alt: true }],
+  },
+  "views.right": {
+    get label() {
+      return m.commandViewsRight();
+    },
+    get searchWords() {
+      return searchWords(m.commandViewsRightWords());
+    },
+    scope: "window",
+    runs: "shell",
+    repeat: false,
+    risk: "view",
+    keys: [{ key: "ArrowRight", meta: true, alt: true }],
+  },
   "cards.minimize": {
     get label() {
       return m.commandCardsMinimize();
@@ -779,7 +814,8 @@ export const KEYBOARD_COMMANDS = {
     },
   },
   // The picture viewer's Save to Downloads, on the picture it shows (the
-  // design skill's PictureViewer, "The picture's menu").
+  // design skill's PictureViewer, "The picture's menu"), and the file
+  // viewer's, on the file it shows (FileViewer).
   "viewer.save-picture": {
     get label() {
       return m.commandViewerSavePicture();
@@ -851,6 +887,19 @@ export const KEYBOARD_COMMANDS = {
     keys: [],
     get searchWords() {
       return searchWords(m.commandCardsShowInfoWords());
+    },
+  },
+  "cards.show-timeline": {
+    get label() {
+      return m.commandCardsShowTimeline();
+    },
+    scope: "window",
+    runs: "shell",
+    repeat: false,
+    risk: "navigate",
+    keys: [],
+    get searchWords() {
+      return searchWords(m.commandCardsShowTimelineWords());
     },
   },
   "cards.show-cards": {
@@ -979,6 +1028,21 @@ export const KEYBOARD_COMMANDS = {
     keys: [],
     get searchWords() {
       return searchWords(m.commandTaskMoveComputerWords());
+    },
+  },
+  // The shown task record's model menu (docs/task-record.md, "The model
+  // menu"): opens it, which switches nothing until a pick.
+  "task.switch-model": {
+    get label() {
+      return m.commandTaskSwitchModel();
+    },
+    scope: "window",
+    runs: "shell",
+    repeat: false,
+    risk: "navigate",
+    keys: [],
+    get searchWords() {
+      return searchWords(m.commandTaskSwitchModelWords());
     },
   },
   // The shown task record's Close as done (INF-3169's plan, piece 3): opens
@@ -1460,6 +1524,22 @@ export const KEYBOARD_COMMANDS = {
       return searchWords(m.commandAllowanceReaderWords());
     },
   },
+  // The spending budget sheet on the first pay-per-use account of the first
+  // mate's computer that takes one, with focus on its amount
+  // (docs/quota.md, "A spending budget"). No default key.
+  "allowance.budget": {
+    get label() {
+      return m.commandAllowanceBudget();
+    },
+    scope: "window",
+    runs: "shell",
+    repeat: false,
+    risk: "navigate",
+    keys: [],
+    get searchWords() {
+      return searchWords(m.commandAllowanceBudgetWords());
+    },
+  },
   // Check for new models on every account of this Mac's that has a free read,
   // as each row's menu item does, opening Subscriptions so each row says how
   // its check ended (docs/model-lists.md, "Checking one account now"). No default key.
@@ -1558,6 +1638,20 @@ export const KEYBOARD_COMMANDS = {
     },
     get searchWords() {
       return searchWords(m.commandCardsGoToWords());
+    },
+    scope: "window",
+    runs: "shell",
+    repeat: false,
+    risk: "navigate",
+    keys: [],
+  },
+  // Chosen by name, with no default key, as Go to a card is.
+  "settings.find": {
+    get label() {
+      return m.commandSettingsFind();
+    },
+    get searchWords() {
+      return searchWords(m.commandSettingsFindWords());
     },
     scope: "window",
     runs: "shell",

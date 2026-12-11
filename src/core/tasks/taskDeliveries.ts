@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   AFTER_MERGE_TITLE_PREFIX,
   type AfterMergeShown,
@@ -21,7 +22,6 @@ import {
   validationConsentWords,
 } from "@shared/liveValidation";
 import { isForkReview } from "@shared/mergeReview";
-import { storyAtOrigin } from "@shared/presentationDestination";
 import {
   type CaptainAction,
   captainActionResult,
@@ -65,8 +65,12 @@ import type {
   TaskDelivery,
   TaskRecord,
 } from "../storage/taskRecords";
+import { completionAllowed, TerminalComputerList } from "../terminalStep/terminalComputers";
 import { fileFirstmateSteps } from "./firstmateSteps";
 import { decideValidation, recordValidation } from "./liveValidation";
+import { moveOwnBranch, type OwnBranchMove } from "./ownBranchMove";
+import { keptStepTag, stepWaits } from "./stepWaits";
+import { deliveryRetiredAtOrigin } from "./taskDeliveryRetire";
 import { TaskGraphRefusal } from "./taskGraph";
 import { TaskService } from "./taskService";
 import { type DeliveryObservation, keyOrId, type TaskWriter } from "./taskWriter";
@@ -109,6 +113,8 @@ export type ChangeEvidenceUpdate = Partial<
  * actions the captain completes. Reached as `tasks.delivery`.
  */
 export class TaskDeliveries {
+  readonly terminalComputers = new TerminalComputerList();
+
   constructor(
     private readonly writer: TaskWriter,
     private readonly tasks: TaskService,
@@ -122,6 +128,9 @@ export class TaskDeliveries {
     this.writer.write(() => {
       const task = this.writer.mustGet(id);
       const liveValidation = recordValidation(task.delivery?.liveValidation, input, {
+        ...(task.repoId && task.branch
+          ? { publication: { repoId: task.repoId, branch: task.branch } }
+          : {}),
         ...context,
         at: this.writer.now(),
         deviceId: task.deviceId ?? null,
@@ -155,7 +164,11 @@ export class TaskDeliveries {
               kind: input.kind,
               scenarioRevision: liveValidation.scenarioRevision,
               stateRevision: liveValidation.stateRevision ?? 0,
-              ...("head" in input ? { head: input.head } : {}),
+              ...("head" in input
+                ? { head: input.head }
+                : input.kind === "effect-state"
+                  ? { head: context.head }
+                  : {}),
               ...(input.kind === "run"
                 ? {
                     run: input.id,
@@ -354,6 +367,11 @@ export class TaskDeliveries {
     });
   }
 
+  /** The builder rebuilt the task's work on another branch, which becomes its own (`moveOwnBranch`). */
+  moveOwnBranch(id: string, move: OwnBranchMove): void {
+    moveOwnBranch(this.writer, id, move);
+  }
+
   /** The permission owner's typed records; no evidence or execution patch can travel with them. */
   recordPermissionRecords(
     id: string,
@@ -368,7 +386,7 @@ export class TaskDeliveries {
   /** Bind the reading to the exact approval and version in the same transaction. */
   recordApprovedChangeReading(
     id: string,
-    reading: Pick<TaskDelivery, "mergeAuthorization" | "versionReadings">,
+    reading: Pick<TaskDelivery, "mergeAuthorization" | "versionReadings" | "carefulApprovals">,
   ): void {
     this.writer.writeDeliveryRecords(id, reading);
   }
@@ -426,41 +444,8 @@ export class TaskDeliveries {
   /** Retire active ledgers only; the change record keeps its historical versions. */
   retirePresentationsAtOrigin(repoId: string, former: string, next: string | null): void {
     for (const task of this.tasks.listLive()) {
-      if (task.repoId !== repoId) continue;
-      const ledgers = storyLedgers(task.delivery);
-      const kept = ledgers.filter((ledger) => {
-        const story = ledger.revisions.at(-1);
-        return (
-          !story ||
-          !storyAtOrigin(story.destination, former) ||
-          storyAtOrigin(story.destination, next) ||
-          (task.delivery?.publicationOrigin != null &&
-            storyAtOrigin(story.destination, task.delivery.publicationOrigin))
-        );
-      });
-      const retired = ledgers.filter((ledger) => !kept.includes(ledger));
-      const offers = task.delivery?.completionOffers;
-      const completionOffers = offers?.map((offer) => {
-        const { destination: bound, presentationRevision } = offer;
-        const moved = bound
-          ? bound.repoId === repoId &&
-            bound.origin === former &&
-            task.delivery?.publicationOrigin !== former
-          : presentationRevision !== undefined &&
-            retired.some(
-              (ledger) =>
-                (ledger.branch ?? task.branch) ===
-                  currentChange(task.delivery, task.branch).branch &&
-                (ledger.revisions.at(-1)?.revision ?? 0) >= presentationRevision,
-            );
-        return moved && !offer.retired ? { ...offer, retired: true as const } : offer;
-      });
-      if (!retired.length && !completionOffers?.some((offer, i) => offer !== offers?.[i])) continue;
-      this.writer.writeDeliveryRecords(task.id, {
-        presentation: undefined,
-        presentations: kept.length ? kept : undefined,
-        completionOffers,
-      });
+      const retired = deliveryRetiredAtOrigin(task, repoId, former, next);
+      if (retired) this.writer.writeDeliveryRecords(task.id, retired);
     }
   }
 
@@ -869,9 +854,12 @@ export class TaskDeliveries {
         )
       )
         throw new TaskGraphRefusal("The required action's prerequisites would form a cycle.");
+      const terminal = this.terminalComputers.refusal(action);
+      if (terminal) throw new TaskGraphRefusal(terminal);
       const incompatible = (other: RequiredAction) =>
         other.target !== action.target ||
         other.completion.kind !== action.completion.kind ||
+        !isDeepStrictEqual(other.terminal, action.terminal) ||
         (other.completion.kind === "device-version" &&
           action.completion.kind === "device-version" &&
           other.completion.deviceId !== action.completion.deviceId);
@@ -982,6 +970,8 @@ export class TaskDeliveries {
         cardId: `card-fm-required-action-${id}`,
         presentedGeneration: prior?.presentedGeneration ?? 0,
         activatedAt: prior?.activatedAt ?? this.writer.now(),
+        // A re-filing leaves a Run in Terminal still out on the step (`dropTerminalRun`).
+        ...(prior?.opened ? { opened: prior.opened } : {}),
       };
       this.writer.writeDeliveryRecords(id, { captainAction: state });
       const first = state.requirements[0]?.action;
@@ -1632,91 +1622,111 @@ export class TaskDeliveries {
   }
 
   captainActionReady(id: string): boolean {
-    const row = this.tasks.get(id);
-    return (
-      row?.status === "open" &&
-      Boolean(row.delivery?.captainAction) &&
-      this.tasks.graph.blockers(id).every((blocker) => blocker.status === "done")
-    );
+    return stepWaits(this.tasks.graph, this.tasks.get(id)).ready;
   }
 
   presentCaptainAction(id: string): CaptainAction | undefined {
-    const action = this.tasks.get(id)?.delivery?.captainAction;
-    if (!action || !this.captainActionReady(id)) return undefined;
+    const row = this.tasks.get(id);
+    const action = row?.delivery?.captainAction;
+    if (!row || !action || !this.captainActionReady(id)) return undefined;
     const next: CaptainAction = {
       ...action,
       state: "ready",
       presentedGeneration: action.generation,
+      ...keptStepTag(this.tasks.graph, row),
     };
     this.writer.writeDeliveryRecords(id, { captainAction: next });
     return next;
   }
 
-  /** "blocked" sends a shown step back to waiting for work it needs; the sweep shows it again. */
-  deferCaptainAction(id: string, state: "deferred" | "blocked" = "deferred"): void {
+  /**
+   * "blocked" waits for work it needs; `opened` marks a Run in Terminal still out, and a
+   * deferral keeps it, since only the run's own result or loss ends it (`dropTerminalRun`).
+   */
+  deferCaptainAction(id: string, to?: Pick<CaptainAction, "state" | "opened">): void {
     const action = this.tasks.get(id)?.delivery?.captainAction;
     if (!action || this.tasks.get(id)?.status !== "open") return;
-    this.writer.writeDeliveryRecords(id, { captainAction: { ...action, state } });
+    this.writer.writeDeliveryRecords(id, {
+      captainAction: { ...action, state: "deferred", ...to },
+    });
   }
 
-  /** Only the host's human button or a fresh typed observation can finish this operation. */
-  completeCaptainAction(id: string, generation: number, mode: "confirmed" | "checked"): boolean {
+  /**
+   * A Run in Terminal was heard or lost: only `opened` goes. The step keeps its state, so a
+   * step a wait marked blocked during the run is still shown once the wait clears.
+   */
+  dropTerminalRun(id: string): void {
+    const action = this.tasks.get(id)?.delivery?.captainAction;
+    if (!action?.opened) return;
+    const { opened: _heard, ...kept } = action;
+    this.writer.writeDeliveryRecords(id, { captainAction: kept });
+  }
+
+  /** Only the captain's button, a fresh typed observation or their terminal's exit 0 finish this. */
+  completeCaptainAction(
+    id: string,
+    generation: number,
+    mode: "confirmed" | "checked" | "ran",
+    ran?: { runId: string; computer: string },
+  ): boolean {
     return this.writer.write(() => {
       const action = this.tasks.get(id)?.delivery?.captainAction;
       if (!action || !this.captainActionReady(id) || action.generation !== generation) return false;
-      if (
-        mode === "confirmed" &&
-        (action.presentedGeneration !== generation ||
-          action.requirements.some(
-            (requirement) => requirement.action.completion.kind !== "manual",
-          ))
-      )
-        return false;
-      if (
-        mode === "checked" &&
-        action.requirements.some(
-          (requirement) => requirement.action.completion.kind !== "device-version",
-        )
-      )
-        return false;
-      const next: CaptainAction = { ...action, state: mode, completedAt: this.writer.now() };
+      if (!completionAllowed(action, generation, mode, ran)) return false;
+      const kept = mode === "ran" && ran ? { ran } : {};
+      const state = mode === "checked" ? "checked" : "confirmed";
+      const next: CaptainAction = { ...action, state, completedAt: this.writer.now(), ...kept };
       this.writer.writeDeliveryRecords(id, { captainAction: next });
       this.tasks.close(id, {
         status: "done",
         reason: "answered",
-        actor: mode === "confirmed" ? "captain" : "host",
+        actor: mode === "checked" ? "host" : "captain",
         text: captainActionResult(next),
-        data: { generation, requirements: action.requirements },
+        data: { generation, requirements: action.requirements, ...kept },
       });
       return true;
     })();
   }
 }
 
+/** The kept merge approval its own merge spent, when one did. */
+function spentApproval(record: TaskRecord) {
+  const approval = record.delivery?.mergeAuthorization;
+  return approval?.status === "consumed" && approval.receipt ? approval : undefined;
+}
+
 /**
- * The captain's own click that merged a task's change, and the story
- * revision its card showed. A kept approval says it when the merge spent
- * one: the captain's, never the app's autonomy. A merge with no kept
- * approval - a local branch, or a host with no checks to keep one for - is
- * the captain's when the captain's own settle closed it, from the merge card
- * their click recorded (`TaskDelivery.mergeClick`). Absent for a merge the
- * app or the first mate made, or a click whose card offer was not recorded.
+ * The merge card offer the captain's own click merged a task's change by. A
+ * kept approval says it when the merge spent one: the captain's, never the
+ * app's autonomy. A merge with no kept approval - a local branch, or a host
+ * with no checks to keep one for - is the captain's when the captain's own
+ * settle closed it (`closedBy`), from the merge card their click recorded
+ * (`TaskDelivery.mergeClick`). Absent for a merge the app or the first mate
+ * made. The after-merge filing and the settle's account of steps that card
+ * showed both read the click here, so they never disagree about it.
+ */
+export function captainMergeCard(
+  record: TaskRecord,
+  closedBy: string | undefined,
+): { id: string; offerId: string } | undefined {
+  const spent = spentApproval(record);
+  if (spent) return spent.issuer === "captain" ? spent.card : undefined;
+  const click = record.delivery?.mergeClick;
+  return closedBy === "captain" && click ? { id: click.cardId, offerId: click.offerId } : undefined;
+}
+
+/**
+ * The captain's own click that merged a task's change (`captainMergeCard`),
+ * and the story revision its card showed. Absent for a merge the app or the
+ * first mate made, or a click whose card offer was not recorded.
  */
 function captainMergeClick(
   record: TaskRecord,
   closedBy: string | undefined,
 ): { card: string; revision: number } | undefined {
-  const approval = record.delivery?.mergeAuthorization;
-  const spent = approval?.status === "consumed" && approval.receipt ? approval : undefined;
-  const card = spent
-    ? spent.issuer === "captain"
-      ? spent.card
-      : undefined
-    : closedBy === "captain" && record.delivery?.mergeClick
-      ? { id: record.delivery.mergeClick.cardId, offerId: record.delivery.mergeClick.offerId }
-      : undefined;
+  const card = captainMergeCard(record, closedBy);
   if (!card) return undefined;
-  const revision = spent
+  const revision = spentApproval(record)
     ? clickedStoryRevision(record)
     : record.delivery?.completionOffers?.find(
         (offer) => offer.cardId === card.id && offer.offerId === card.offerId,
@@ -1740,16 +1750,45 @@ function mergedStoryRevision(record: TaskRecord): number | undefined {
  * revised after the click merges, but its steps stay the card's until a new
  * merge card shows them. Only an approval that stands or that its own merge
  * spent: one that ended another way names a card the task no longer merges
- * by. Undefined for a review approval, another branch's approval, or a click
- * whose card offer was not recorded.
+ * by. Undefined for a review approval, an approval for another branch than
+ * `branch` (the story's own by default), or a click whose card offer was not
+ * recorded. Saving a story keeps this revision (`ChangePresentations.save`)
+ * and the merge reads its steps, so the two agree on which one was clicked.
  */
-function clickedStoryRevision(record: TaskRecord): number | undefined {
+export function clickedShownRevision(
+  record: TaskRecord,
+  branch = record.delivery?.presentation?.branch ?? record.branch,
+): number | undefined {
   const approval = record.delivery?.mergeAuthorization;
   if (approval?.status !== "standing" && approval?.status !== "consumed") return undefined;
   if (approval.review) return undefined;
-  const ledger = record.delivery?.presentation;
-  if (approval.target.branch !== (ledger?.branch ?? record.branch)) return undefined;
+  if (approval.target.branch !== branch) return undefined;
   return record.delivery?.completionOffers?.find(
     (offer) => offer.cardId === approval.card.id && offer.offerId === approval.card.offerId,
   )?.presentationRevision;
+}
+
+/** The saved story revision that carries the clicked card's revision now (`keptRevision`). */
+function clickedStoryRevision(record: TaskRecord): number | undefined {
+  return keptRevision(record, clickedShownRevision(record));
+}
+
+/**
+ * The saved revision that carries a card's shown revision now, for a story
+ * saved before saving kept the clicked revision: an accepted repair had the
+ * host save the shown story again at the repaired version, with the same
+ * words, as a new revision naming it by `refreshOf`, and the save pruned the
+ * shown one (INF-8706: a batched merge after a repair filed none of its
+ * clicked card's after-merge steps). The shown revision itself when no save carries it.
+ */
+function keptRevision(record: TaskRecord, shown: number | undefined): number | undefined {
+  const ledger = record.delivery?.presentation;
+  if (shown === undefined || !ledger) return shown;
+  if (ledger.revisions.some((story) => story.revision === shown)) return shown;
+  const refreshed = [ledger.published, ledger.publication, ledger.completion].find(
+    (bound) => bound?.refreshOf === shown,
+  );
+  return refreshed && ledger.revisions.some((story) => story.revision === refreshed.revision)
+    ? refreshed.revision
+    : shown;
 }

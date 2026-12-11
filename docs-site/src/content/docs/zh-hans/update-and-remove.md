@@ -9,13 +9,13 @@ source:
   "#a-mac-copy-from-homebrew":
     "c6ad36d0920072a7"
   "#linux":
-    "584a86dc05deeb51"
+    "5bc654e57e7df6da"
   "#windows":
     "87eab9a58ad7fddf"
   "#stable-or-alpha":
     "0f0cd436ad84740e"
   "#your-other-computers-and-your-phone":
-    "f2fb39e7bda5cea6"
+    "20a1ca0ffe3a0b5e"
   "#remove-infinitary":
     "6e29f8f528dc984c"
   "#what-deletes-your-saved-work":
@@ -78,7 +78,7 @@ Homebrew 在替换 Infinitary 时会退出它，所以完成后请再次打开 I
 
 ## Linux {#linux}
 
-- **Ubuntu、Debian 和 Fedora**，使用 .deb 或 .rpm 软件包：点击 **安装**。
+- **Ubuntu、Debian、Fedora 和 openSUSE**，使用 .deb 或 .rpm 软件包：点击 **安装**。
   Infinitary 会下载新版本，检查它，保存你的船员的工作并请求你的密码，然后重新启动。
 - **AppImage**：点击 **安装**。
   Infinitary 会用新版本替换 AppImage 文件并重新启动，不需要密码。
@@ -110,6 +110,7 @@ Homebrew 在替换 Infinitary 时会退出它，所以完成后请再次打开 I
 当它以较旧的版本连接时，会自己获得大副所在电脑的版本。
 它正在运行的工作会先保存，之后继续。
 当它无法自己更新时，例如更新要在那台电脑上输入密码，会有一张卡片来问你。
+在它更新之前，需要那里较新版本的任务会等待：任务保持打开，动态会说一次它在等那台电脑更新，电脑更新后任务会自己继续。
 在设置 → **设备** 中，版本不同的电脑那一行会显示 **对齐**。
 点击它，就能把那台电脑带到这台电脑的版本，无论这个版本更新还是更旧。
 
@@ -117,7 +118,8 @@ Homebrew 在替换 Infinitary 时会退出它，所以完成后请再次打开 I
 当它较旧时，会自己获取那个版本，并在那里没人使用时以该版本重新启动。
 它在设置 → **设备** 中的那一行会说明进度，**更新应用** 则会立即获取该版本。
 在那里输入但尚未发送的文字会让重新启动等待，直到它们发送或清除。
-当那个应用无法自己更新时，例如来自 Homebrew 的副本，它的那一行和一张卡片会说明要在那里做什么。
+来自 Homebrew 的副本会在 Homebrew 提供那个版本后运行 Homebrew 升级，AppImage 会替换它的文件。
+当那个应用无法自己更新时，例如来自 .deb 或 .rpm 软件包、需要输入密码的副本，它的那一行和一张卡片会说明要在那里做什么。
 
 在控制你的大副的电脑上，你也可以更新大副所在的电脑。
 设置 → **通用** 有一行对应那台电脑上的 Infinitary。

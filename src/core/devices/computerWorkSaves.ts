@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type DeviceView, deviceLabel } from "@shared/devices";
+import { type DeviceView, deviceLabel, wordedDeviceLabel } from "@shared/devices";
 import { formatList } from "@shared/i18n/format";
 import * as m from "@shared/i18n/messages.generated";
 import { UPDATE_SAVE_LIMIT_MS } from "@shared/workUpdate";
@@ -177,6 +177,11 @@ export class ComputerWorkSaves {
     }
   }
 
+  /** Whether the computer's last update save cut its turns from here (Update now), leaving nothing held there. */
+  cutTurns(deviceId: string): boolean {
+    return this.cut.has(deviceId);
+  }
+
   /**
    * Update later: lets a computer's update go while its crew's work is
    * being saved, so nothing there is replaced and its work carries on.
@@ -213,19 +218,19 @@ export class ComputerWorkSaves {
    * yet, as while it waited on the last save's release there.
    */
   sayLetGo(device: DeviceView, why: Exclude<WorkSave, "saved">): void {
-    const name = deviceLabel(device);
+    const shown = wordedDeviceLabel(device);
     const minutes = String(UPDATE_SAVE_LIMIT_MS / 60_000);
     this.host.emitUpdate?.({
       type: "device_update",
       deviceId: device.id,
-      name,
+      name: deviceLabel(device),
       stage: "done",
       text:
         why === "later"
-          ? m.devicesUpdateLetGo({ device: name })
+          ? m.devicesUpdateLetGo({ device: shown })
           : why.letGo.length > 0
-            ? m.devicesUpdateLetGoLimit({ device: name, minutes, tasks: formatList(why.letGo) })
-            : m.devicesUpdateLetGoLimitUnnamed({ device: name, minutes }),
+            ? m.devicesUpdateLetGoLimit({ device: shown, minutes, tasks: formatList(why.letGo) })
+            : m.devicesUpdateLetGoLimitUnnamed({ device: shown, minutes }),
       tone: "info",
     });
     this.host.changed();
@@ -235,12 +240,15 @@ export class ComputerWorkSaves {
    * What the crew's work is doing around the computer's update, for its row:
    * saving before it, naming the tasks it waits for, resuming after it until
    * each turn it stopped has started again, or let go at its limit - offered
-   * only while it is still behind that same `target`, and retired otherwise.
+   * only while it is still behind that same `target`, and retired once it
+   * reads a version that is not, or the home's target moved. `behind` is
+   * undefined while its version is unknown, as through a dropped connection:
+   * the let-go is kept then, and offered again once it reads behind.
    */
   workOf(
     deviceId: string,
     resuming: ReadonlyMap<string, readonly string[]>,
-    target: { behind: boolean; target: string | undefined },
+    target: { behind: boolean | undefined; target: string | undefined },
   ): Pick<DeviceView, "updateWork" | "updateLetGo"> {
     const saving = this.saving.get(deviceId);
     if (saving)
@@ -254,8 +262,9 @@ export class ComputerWorkSaves {
     if (this.host.updating(deviceId)) return {};
     const kept = this.letGo.get(deviceId);
     // Caught up by other means, or behind another target: that update is not needed.
-    if (kept && (!target.behind || kept.target !== target.target)) this.letGo.delete(deviceId);
-    const letGo = this.letGo.get(deviceId)?.tasks;
+    if (kept && (target.behind === false || kept.target !== target.target))
+      this.letGo.delete(deviceId);
+    const letGo = target.behind ? this.letGo.get(deviceId)?.tasks : undefined;
     const tasks = resuming.get(deviceId) ?? [];
     return {
       ...(tasks.length > 0 ? { updateWork: { state: "resuming", tasks: [...tasks] } } : {}),

@@ -6,6 +6,7 @@ import { changeNumberLabel, forgeOf, hasChangeRequests } from "@shared/forge";
 import { changePageUrl } from "@shared/forgeKinds";
 import { fixedHoldWords, overridePasses } from "@shared/holds";
 import type { AbsentChecksDeclaration, MergeReview } from "@shared/mergeReview";
+import { resolvedWorkBranch } from "@shared/workingBranch";
 import { NEVER_SENT_AGAIN } from "@shared/writeAsk";
 import { appTool } from "../axi/appToolWords";
 import {
@@ -15,6 +16,7 @@ import {
   ForgeError,
   ForgeMergeUnconfirmed,
   type ForgePull,
+  ForgeWriteError,
   forkStoryForge,
   isForkReview,
   isSignInForgeFailure,
@@ -186,7 +188,10 @@ export class MergeReviews {
     if (!pull.headRepo || pull.headRepo.toLowerCase() === project.toLowerCase()) return false;
     if (!mergesInOwnBatch(record, repo, "own")) return false;
     try {
-      if (pull.base !== (await forge.defaultBranch())) return false;
+      if (
+        pull.base !== (await resolvedWorkBranch(repo?.workingBranch, () => forge.defaultBranch()))
+      )
+        return false;
       return (await forge.mergeWays()).merge;
     } catch {
       // Unread rules never put a change in line: it merges alone, as before.
@@ -996,15 +1001,22 @@ export class MergeReviews {
       const message = caught instanceof Error ? caught.message : String(caught);
       // A request the host says never left sent nothing, whatever was marked.
       const sent = dispatched && !(caught instanceof ForgeError && caught.beforeSend);
+      const unbound = sent && caught instanceof ForgeWriteError && caught.outcome === "uncertain";
+      if (unbound) guard?.markUnbound?.();
       const after = sent ? await forge.pull?.(review.number).catch(() => undefined) : undefined;
       if (after?.merged && (after.headSha === candidate.headSha || forge.mergeNamesNoVersion))
         return merged(after.mergedSha, after.headSha);
-      const stop = guard
-        ? ((await this.merges.refusalStop(forge, guard, caught, message, taskId)) ??
-          (sent ? "outcome" : isTransientForgeFailure(caught) ? "transient" : undefined))
+      const refusal = guard
+        ? await this.merges.refusalStop(forge, guard, caught, message, taskId)
         : /Head branch was modified/i.test(message)
           ? "moved"
           : undefined;
+      const stop = unbound
+        ? "outcome"
+        : guard
+          ? (refusal ??
+            (sent ? "outcome" : isTransientForgeFailure(caught) ? "transient" : undefined))
+          : refusal;
       return {
         ok: false,
         text: `Cannot merge: ${message}`,

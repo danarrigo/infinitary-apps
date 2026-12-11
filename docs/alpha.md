@@ -27,6 +27,7 @@ Historical download URLs stay available; the readers retain their exact-version 
 
 ## Update channels
 
+Every app update design follows the home-first rule (`docs/principles.md`, "The home computer updates first (captain, 2026-12-11)").
 `src/core/update/macUpdates.ts` owns the saved subscription, logical-version ordering and consent.
 `src/main/host/macUpdates.ts` owns `electron-updater` and Electron's native signed replacement.
 The host enables native replacement only for an installed release Mac, not a development or hermetic source run.
@@ -61,12 +62,16 @@ The host enables native replacement only for an installed release Mac, not a dev
   The notice shows progress and bounded errors, with a link to the release page for recovery.
   The app refuses updates from a mounted or translocated copy, an unwritable installation, or an unsupported system.
   Such a problem cannot pass on a retry, so the core withdraws Update and restart for the rest of that run (`blocked` in `src/core/update/macUpdates.ts`) and Open the releases page becomes the next step; a failure that can pass, such as a stopped download, offers Try again beside Check for updates.
+- **An administrator's lock.**
+  An organization's policy can lock the channel (`updateChannel`, `docs/managed-policy.md`, "The update channel"): every copy reads the locked channel, the person's saved choice stays saved for later, and changing the channel is refused.
+  A copy on an alpha locked to Stable waits for a newer stable, never an older one, and an app open on another computer locked to Stable does not follow a home on an alpha.
+  A Homebrew copy names the cask it follows, and a Linux copy from a recipe shows its update command, beside the lock.
 - **Switching invalidates pending work.**
   A channel change saves first, invalidates prior checks and offers, and cancels an unfinished download.
   Native staging locks the channel until restart.
   If shutdown fails after staging, the ready state preserves the staged update and retries restart without downloading or staging it again.
 - **Settings and controlling views.**
-  Settings → General places keyboard-accessible Stable and Alpha choices next to Version.
+  Settings → General places keyboard-accessible Stable and Alpha choices next to Version; under a policy's lock the row shows the locked channel and its sources instead, on every kind of copy.
   The Version row and the top-right update notice draw one update part (`src/renderer/src/app/UpdateStepView.tsx`) from one ladder (`updateStep`, `src/renderer/src/app/updateStep.ts`): for every state a line that says where the update stands and, beside it, a button that takes the next step, with at most one more control.
   Up to date, a copy ahead of its channel, or no release yet: the line says so and when the release source last answered (`checkedAt`; "Up to date on Stable.
   Checked just now."), with Check for updates.
@@ -114,7 +119,7 @@ A Linux installation updates through the one update reader (`src/core/update/upd
 - **A deb or an rpm.**
   The panel offers Install.
   The app downloads the build into its own data folder, refuses bytes whose SHA-256 is not the published one, saves the crew's work ("Saving work before an update" below), and asks the system for the person's password (`pkexec`).
-  The command that runs then copies the package into a folder only the superuser can write, checks that copy's checksum again before the folder opens for the installer to read, so the bytes it installs are the bytes it checked, and hands it to `apt-get` or `dnf`, which bring anything the package needs; it is the one root install a computer that runs work runs too (`rootInstallScript`, `src/core/update/rootInstall.ts`).
+  The command that runs then copies the package into a folder only the superuser can write, checks that copy's checksum again before the folder opens for the installer to read, so the bytes it installs are the bytes it checked, and hands it to `apt-get`, `dnf` or, on openSUSE, which has no dnf, `zypper` with `--allow-unsigned-rpm`, as the package carries no signature; each brings anything the package needs, and only a system with none of them falls back to `dpkg` or `rpm`, which bring nothing; it is the one root install a computer that runs work runs too (`rootInstallScript`, `src/core/update/rootInstall.ts`).
   The app then writes its channel marker with the version it installed and starts again.
 - **An AppImage.**
   The panel offers Install; the app downloads the build beside the AppImage it runs from, checks its checksum, saves the crew's work, replaces the file in one rename and starts the new one, with no password.
@@ -125,6 +130,8 @@ A Linux installation updates through the one update reader (`src/core/update/upd
   The recipes publish on the configured public release; nothing publishes to the Arch User Repository.
 - **When installing cannot finish.**
   A closed password prompt, a computer with no way to ask, a refused checksum or a stopped installer each say so in the panel, nothing changes, the crew's work carries on, and the panel shows the command that installs the same build by hand, checksum first.
+  A stopped installer's notice names every requirement it said it could not meet, read from rpm's, dnf's, zypper's or apt's own words, and otherwise its last line (`stoppedInstallerProblem`).
+  An rpm's command names `dnf`, or `zypper` with `--allow-unsigned-rpm` where the system has zypper and no dnf, as on openSUSE.
 - **Development and tests.**
   Only an unpackaged run reads `INFINITARY_UPDATE_BUILDS_URL` and `INFINITARY_UPDATE_LINUX_PACKAGE` (with `APPIMAGE` for an AppImage), which point the reader at a stand-in download source and stand in for a package; a run from source on Linux without them reads what a Mac reads.
 
@@ -311,7 +318,7 @@ The switch lists `alpha` and `stable`; releases of either channel also update th
   Every alpha needs every Playwright journey passed on its exact files, on Linux in shards (`docs/testing.md`, "The Linux source desktop") and on the Mac, since main runs none of the old journey set (INF-2480, the captain: "old set at the release check only, from the first piece on").
   An automatic alpha whose files a green swept batch checked with every journey reuses that run and runs no lane itself (the captain on INF-2508: "Keep every journey in the batch, and let an alpha reuse them"; `docs/testing.md`, "The swept batch").
   Any other automatic alpha calls `verify.yml` with `part: journeys` for them, and reuses the rest of the completed rolling-main run's full check without running it again: its Linux checks, the `linux-checks` lane's typecheck, lint, adherence lint and build and every Linux test group's unit, integration, probe and browser tests, and its Mac lanes' macOS unit tests, tests tagged `MAC_ONLY_TAG`, installed Claude client check, replay gate, and development package with its signature, data-folder and bundled-git checks.
-  Since INF-2779 the full check's Mac work is native tests, replay and package; parallel journeys; and, since INF-6249, desktop journeys in two groups (`docs/testing.md`, "E2E scheduling and launch diagnostics").
+  Since INF-2779 the full check's Mac work is native tests, replay and package, in two jobs since INF-10880 (the Mac's unit files, and the replay gate and package); parallel journeys; and, since INF-6249, desktop journeys in two groups (`docs/testing.md`, "E2E scheduling and launch diagnostics").
   The journeys part runs only the two journey jobs, each with only the install, the build, the recorder and the suite.
   The release also runs the update check (`mac-update.yml`, "The update check" below) on Apple silicon: the real update from the signing job's zip, once every check passed, before publication.
   There is no Linux-only bypass.
@@ -639,6 +646,11 @@ A phone build keeps changing things on a release when the release's view floor r
   The phone job asks Apple which phone build is live in the App Store and waits for one that keeps changing things on the stable.
   Until Apple shows that a version of Infinitary was ever released in the App Store, a stable waits for no phone.
   Once one was, a stable always waits for such a build, also while a withdrawn version leaves none live.
+- **Android.**
+  The same job waits for the Android app too, from `android-release.yml`'s runs alone, so the release holds no Play credential (`docs/android.md`, "Releases on Google Play").
+  An alpha waits for such a build that an upload run's internal track job confirmed, once any Android build ever reached the internal track; until then it waits for no Android build.
+  A stable waits for the build of the newest passed move to production, once any build was ever moved there; Play reviews a build after the move, so it may still be in review.
+  After a major that broke views, the release crewmate dispatches `android-release.yml` from main beside `ios-release.yml`, and dispatches the alpha once both builds are confirmed.
 
 The Linux packages and the desktop checks wait for the phone job too, so a failed phone job spends no hosted machine minutes on packages that can never publish (INF-3059).
 Only an answer about the phone builds fails the phone job: a server error (HTTP 5xx, 408 or 429) or a lost connection from GitHub says nothing about them, so each read waits it out, 30 seconds apart, for up to 30 minutes, naming each wait in the job's log, as the keyless downloads do (INF-4061: an alpha failed on one 502 while a build that fit was on TestFlight).
@@ -663,6 +675,7 @@ Read the named job's log on a failure wake; a release run outcome is not a pull 
    The captain picks the three highlights a stable shows, from every change since the last stable (captain, FI3-1392); each alpha review's ranks stay with its alpha users.
    Before anything runs, the crewmate preparing the promotion builds the stable's catalog the way the release run does, with the alpha's own tooling, in a scratch working copy at the alpha's tag (`git worktree add --detach <copy> v<alpha>`): `node <copy>/scripts/release-notes.ts generate --version <X.Y.Z> --source HEAD --out <dir>/release-notes.json`.
    The script does not start through a path with a symbolic link in it, such as macOS's `/tmp`, so the copy lives at a real path.
+   The build takes several minutes, past a foreground command's limit: run it as a background command, then end the turn until its completion notice arrives, never polling it with a sleep, an `until` loop or `pgrep -f`.
    From main, `node scripts/release-notes.ts stable-highlights --catalog <dir>/release-notes.json` lists every change since the last stable, with the rank each alpha review gave it and whether it has a hero picture.
    The crewmate puts up one decision card titled for the stable, with three required slots: 01, the lead, then 02 and 03.
    Each slot lists every one of those changes, the lead's only the ones with a picture, and the card shows each change's hero picture beside its title.

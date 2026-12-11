@@ -8,6 +8,7 @@ import {
   USAGE_MEASURED_COUNTS,
   type UsageRequest,
 } from "@shared/events";
+import { isMessageTooBig } from "@shared/plainProblem";
 import { BEDROCK_PROVIDER_ID } from "@shared/providers";
 import type { SessionEvent } from "../session/session";
 import { bedrockCode } from "./bedrock";
@@ -59,6 +60,9 @@ export function fmEventsFromPiEvent(event: unknown, taskId: string, provider?: s
       ];
     }
     case "tool_execution_end": {
+      // A tool whose work is a model request of its own (`web_search`,
+      // codexSearch.ts) reports that request's usage on its result.
+      const usage = usageFromMessage(typed.result);
       return [
         {
           type: "tool_end",
@@ -66,6 +70,7 @@ export function fmEventsFromPiEvent(event: unknown, taskId: string, provider?: s
           callId: String(typed.toolCallId),
           toolName: String(typed.toolName),
           isError: Boolean(typed.isError),
+          ...(usage ? { usage } : {}),
         },
       ];
     }
@@ -88,7 +93,9 @@ export function fmEventsFromPiEvent(event: unknown, taskId: string, provider?: s
           ...(isOutOfCreditsRefusal(provider, error)
             ? { cutOff: { class: "no_headroom" as const } }
             : {}),
-          ...(isContextOverflow(typed.message as AssistantMessage)
+          // Pi's overflow reading misses a request too big for the Codex
+          // client's connection (`isMessageTooBig`), which is the same limit.
+          ...(isContextOverflow(typed.message as AssistantMessage) || isMessageTooBig(error)
             ? { contextOverflow: true as const }
             : {}),
         });
@@ -369,6 +376,17 @@ export type ObservedRequest = {
   lifetimeMs: number | "off" | undefined;
   /** Set on a call a summary made, as opposed to a turn or a cache warm. */
   summary?: true;
+  /**
+   * Set when Pi's output clamp sent it less output than it asked, for lack of
+   * room in the context window: a length stop on it is the context limit.
+   */
+  trimmed?: true;
+  /** The output allowance it asked for, before Pi's clamp. */
+  maxTokens?: number;
+  /** Set when it failed once the provider timeout it was sent with had passed. */
+  timedOut?: true;
+  /** Set when it failed as too large for the model's context window. */
+  overflowed?: true;
   /** When it ended (epoch ms), once it did. */
   endedAt?: number;
   /** Its final message, once it ended; what its provider reported is `reportedCountsOf` it. */

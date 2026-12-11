@@ -6,6 +6,7 @@ import {
   type DeviceView,
   deviceLabel,
   deviceRunsWork,
+  wordedDeviceLabel,
 } from "@shared/devices";
 import {
   appUpdateCard,
@@ -139,14 +140,17 @@ export class DeviceUpdateNudge {
         !version?.app ||
         !follow ||
         !appBehind(device, version) ||
-        (follow.step !== "cannot" && follow.step !== "failed")
+        (follow.step !== "cannot" && follow.step !== "failed") ||
+        // It follows by itself once this computer takes its own update, which
+        // this computer's Version row already offers; its row says so.
+        (follow.step === "cannot" && follow.reason === "home-first")
       )
         continue;
       seen.add(device.id);
       const id = appUpdateCardId(device.id);
       const facts = {
         deviceId: device.id,
-        device: deviceLabel(device),
+        device: wordedDeviceLabel(device),
         app: version.app,
         home,
         follow,
@@ -291,7 +295,7 @@ export class DeviceUpdateNudge {
     const allowed = this.options.sourceAllowed?.(deviceId) === true;
     const facts = {
       deviceId,
-      device: deviceLabel(device),
+      device: wordedDeviceLabel(device),
       commit,
       refusal: this.refusals.get(deviceId)?.map((line) => line.text),
       allowed,

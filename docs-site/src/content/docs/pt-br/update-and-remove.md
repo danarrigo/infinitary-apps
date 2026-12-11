@@ -9,13 +9,13 @@ source:
   "#a-mac-copy-from-homebrew":
     "c6ad36d0920072a7"
   "#linux":
-    "584a86dc05deeb51"
+    "5bc654e57e7df6da"
   "#windows":
     "87eab9a58ad7fddf"
   "#stable-or-alpha":
     "0f0cd436ad84740e"
   "#your-other-computers-and-your-phone":
-    "f2fb39e7bda5cea6"
+    "20a1ca0ffe3a0b5e"
   "#remove-infinitary":
     "6e29f8f528dc984c"
   "#what-deletes-your-saved-work":
@@ -78,7 +78,7 @@ O Homebrew fecha o Infinitary enquanto o substitui, então abra o Infinitary de 
 
 ## Linux {#linux}
 
-- **Ubuntu, Debian e Fedora**, a partir do pacote .deb ou .rpm: aperte **Instalar**.
+- **Ubuntu, Debian, Fedora e openSUSE**, a partir do pacote .deb ou .rpm: aperte **Instalar**.
   O Infinitary baixa a nova versão, verifica-a, salva o trabalho da sua tripulação e pede sua senha, depois inicia de novo.
 - **Um AppImage**: aperte **Instalar**.
   O Infinitary substitui o arquivo AppImage pela nova versão e inicia de novo, sem senha.
@@ -110,6 +110,7 @@ Um computador que você adicionou é atualizado a partir do computador onde fica
 Quando ele se conecta em uma versão mais antiga, recebe sozinho a versão desse computador.
 O trabalho em andamento dele é salvo primeiro e continua depois.
 Quando ele não consegue se atualizar sozinho, por exemplo porque a atualização pede uma senha lá, um cartão pergunta a você.
+Até ele ser atualizado, uma tarefa que precisa da versão mais nova lá espera: ela continua aberta, a Atividade diz uma vez que ela espera a atualização desse computador, e ela continua sozinha assim que ele for atualizado.
 Em Ajustes → **Dispositivos**, um computador em outra versão mostra **Igualar** na linha dele.
 Aperte para levar esse computador à versão deste computador, seja ela mais nova ou mais antiga.
 
@@ -117,7 +118,8 @@ O app aberto em um computador que controla o seu imediato segue a mesma versão.
 Quando ele é mais antigo, obtém essa versão sozinho e reinicia nela quando ninguém o estiver usando lá.
 A linha dele em Ajustes → **Dispositivos** diz até onde ele chegou, e **Atualizar app** obtém a versão na hora.
 As palavras digitadas lá e ainda não enviadas seguram o reinício até serem enviadas ou apagadas.
-Quando esse app não consegue se atualizar sozinho, como uma cópia do Homebrew, a linha dele e um cartão dizem o que fazer lá.
+Uma cópia do Homebrew executa a atualização do Homebrew assim que o Homebrew oferece essa versão, e um AppImage substitui o próprio arquivo.
+Quando esse app não consegue se atualizar sozinho, como uma cópia de um pacote .deb ou .rpm, que pede uma senha, a linha dele e um cartão dizem o que fazer lá.
 
 De um computador que controla o seu imediato, você também pode atualizar o computador onde fica o seu imediato.
 Ajustes → **Geral** tem uma linha para o Infinitary nesse computador.

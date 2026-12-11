@@ -12,11 +12,14 @@ import {
   steppedDownSchema,
 } from "@shared/devices";
 import { ownColorThemesSchema } from "@shared/ownColorThemes";
+import { type OwnList, ownListSchema } from "@shared/ownList";
 import {
   type Appearance,
   appearanceSchema,
+  joinSize,
   type Layout,
   layoutSchema,
+  splitSize,
   themeSchema,
 } from "@shared/preferences";
 import { z } from "zod";
@@ -51,6 +54,18 @@ const HOME_FILE = "home.json";
  */
 export const HOME_ADDRESSES_FILE = "home-addresses.json";
 const LEFT_FILE = "left.json";
+/**
+ * What the home allows this computer, as its work last heard it
+ * (docs/devices.md, "What a computer can do"): the window beside the work
+ * reads it to open as this home's window only while it may control it.
+ */
+export const OWN_ABILITIES_FILE = "own-abilities.json";
+const ownAbilitiesFileSchema = z.strictObject({
+  version: z.literal(1),
+  deviceId: z.string().min(1).max(64),
+  control: z.boolean(),
+  work: z.boolean(),
+});
 /** What this computer saved as the home after the copy that took over from it (docs/devices.md, "An old home that returns"). */
 const STEPPED_DOWN_FILE = "stepped-down.json";
 const LOOK_FILE = "appearance.json";
@@ -75,6 +90,13 @@ const colorThemeFileSchema = z.strictObject({
  * older version reads `appearance.json` strictly.
  */
 const WASH_MOVED_FILE = "wash-default-forty.json";
+/**
+ * The look's size when it is below 100, beside the look for the same reason:
+ * `appearance.json` keeps 100 meanwhile, and a size an older version chose
+ * since wins (`joinSize`; docs/saved-data-compatibility.md, "Sizes below 100%").
+ */
+const SMALLER_SIZE_FILE = "smaller-size.json";
+const smallerSizeFileSchema = z.strictObject({ version: z.literal(1), size: z.number() });
 /** The person's own color themes, beside the look for the same reason (docs/themes.md, "Your own themes"). */
 const OWN_THEMES_FILE = "own-color-themes.json";
 const ownThemesFileSchema = z.strictObject({
@@ -89,6 +111,14 @@ const ownThemesFileSchema = z.strictObject({
  * goes with the grant, so a home joined later takes this computer's list again.
  */
 const OWN_LIST_JOINED_FILE = "own-list-joined.json";
+/**
+ * This first mate's list of own styles and themes as this computer last
+ * heard it (docs/view.md, "Your own styles and themes"). The look shows the
+ * shown first mate's list; this copy says which picks came from this one's,
+ * so only its own word drops one. It goes with the grant, as the joined mark does.
+ */
+const OWN_LIST_FILE = "own-list.json";
+const ownListFileSchema = z.strictObject({ version: z.literal(1), list: ownListSchema });
 /**
  * The grant this app kept its own first mate beside: it came while the
  * profile here had something done, so the window stays itself, after a
@@ -247,6 +277,7 @@ export class JoinedHome {
     this.writeHome(joined);
     rmSync(join(this.dir, LEFT_FILE), { force: true });
     rmSync(join(this.dir, OWN_LIST_JOINED_FILE), { force: true });
+    rmSync(join(this.dir, OWN_LIST_FILE), { force: true });
     rmSync(join(this.dir, HOME_NUMBER_FILE), { force: true });
     rmSync(join(this.dir, HOME_TAKE_OVER_FILE), { force: true });
     rmSync(join(this.dir, STEPPED_DOWN_FILE), { force: true });
@@ -340,6 +371,31 @@ export class JoinedHome {
     this.heard({ onHomeMac });
   }
 
+  /** Keeps what the home allows this computer, as its work heard it; nothing without a grant. */
+  ownAbilities(abilities: { control: boolean; work: boolean }): void {
+    const joined = this.read();
+    if (!joined) return;
+    const kept = this.readOwnAbilities(joined.grant.deviceId);
+    if (kept?.control === abilities.control && kept.work === abilities.work) return;
+    this.write(OWN_ABILITIES_FILE, { version: 1, deviceId: joined.grant.deviceId, ...abilities });
+  }
+
+  /**
+   * What the home last said it allows the device `deviceId`, or null when it
+   * never said, or said it of another grant: a home from before switches
+   * says nothing, and its window opens as it always has.
+   */
+  readOwnAbilities(deviceId: string): { control: boolean; work: boolean } | null {
+    try {
+      const read = ownAbilitiesFileSchema.parse(
+        JSON.parse(readFileSync(join(this.dir, OWN_ABILITIES_FILE), "utf8")),
+      );
+      return read.deviceId === deviceId ? { control: read.control, work: read.work } : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * What the home said at once, its own name and whether this computer runs
    * on its Mac, kept in one write (`name`, `onHomeMac`): a second write right
@@ -373,6 +429,7 @@ export class JoinedHome {
       rmSync(join(this.dir, LOOK_FILE), { force: true });
       rmSync(join(this.dir, WASH_MOVED_FILE), { force: true });
       rmSync(join(this.dir, COLOR_THEME_FILE), { force: true });
+      rmSync(join(this.dir, SMALLER_SIZE_FILE), { force: true });
     }
     this.noteLeft(note, unfinished, deviceId);
   }
@@ -413,11 +470,27 @@ export class JoinedHome {
     this.write(OWN_LIST_JOINED_FILE, { version: 1 });
   }
 
+  /** This first mate's list as last heard here (`OWN_LIST_FILE`); null when none or unreadable. */
+  ownListCopy(): OwnList | null {
+    const path = join(this.dir, OWN_LIST_FILE);
+    if (!existsSync(path)) return null;
+    try {
+      return ownListFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).list;
+    } catch {
+      return null;
+    }
+  }
+
+  keepOwnListCopy(list: OwnList): void {
+    this.write(OWN_LIST_FILE, { version: 1, list });
+  }
+
   /** Deletes the grant and what belongs to it alone, as Leave does, without a note. */
   dropGrant(): void {
     rmSync(join(this.dir, HOME_FILE), { force: true });
     rmSync(join(this.dir, HOME_ADDRESSES_FILE), { force: true });
     rmSync(join(this.dir, OWN_LIST_JOINED_FILE), { force: true });
+    rmSync(join(this.dir, OWN_LIST_FILE), { force: true });
     rmSync(join(this.dir, HOME_NUMBER_FILE), { force: true });
     rmSync(join(this.dir, STEPPED_DOWN_FILE), { force: true });
   }
@@ -476,8 +549,10 @@ export class JoinedHome {
       const saved = this.washMoved(read);
       const colorTheme = this.colorTheme(saved.theme);
       const ownColorThemes = this.ownThemes();
+      const size = joinSize(saved.size, this.smallerSize());
       const appearance = {
         ...saved,
+        ...(size === undefined ? {} : { size }),
         ...(colorTheme === null ? {} : { colorTheme }),
         ...(ownColorThemes.length === 0 ? {} : { ownColorThemes }),
       };
@@ -488,7 +563,11 @@ export class JoinedHome {
   }
 
   setLook(look: OwnLook): void {
-    const { colorTheme, ownColorThemes, ...appearance } = look.appearance;
+    const { colorTheme, ownColorThemes, size: chosenSize, ...rest } = look.appearance;
+    const size = splitSize(chosenSize);
+    const appearance = { ...rest, ...(size.look === undefined ? {} : { size: size.look }) };
+    if (size.below === undefined) rmSync(join(this.dir, SMALLER_SIZE_FILE), { force: true });
+    else this.write(SMALLER_SIZE_FILE, { version: 1, size: size.below });
     // The marker goes first for a 0% look, and its failure fails the save:
     // a 0% saved unmarked would read as an older version's and move to 40%.
     // An older 0% still on disk moves before the marker does, so a save that
@@ -550,6 +629,17 @@ export class JoinedHome {
     try {
       this.write(WASH_MOVED_FILE, { version: 1 });
     } catch {}
+  }
+
+  /** The saved size below 100; a file that cannot be read is none. */
+  private smallerSize(): number | undefined {
+    const path = join(this.dir, SMALLER_SIZE_FILE);
+    if (!existsSync(path)) return undefined;
+    try {
+      return smallerSizeFileSchema.parse(JSON.parse(readFileSync(path, "utf8"))).size;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The saved own color themes; a file that cannot be read is none. */

@@ -302,10 +302,17 @@ describe("a crewmate's decision card under the Decision cards setting", () => {
         { id: "build", label: "Approve and build", default: true },
       ],
       parts: [
-        { id: "export", title: "Add the readings export", goal: "Export the readings.", needs: [] },
+        {
+          id: "export",
+          title: "Add the readings export",
+          kind: "implement",
+          goal: "Export the readings.",
+          needs: [],
+        },
         {
           id: "chart",
           title: "Chart the export",
+          kind: "implement",
           goal: "Draw the export as a chart.",
           when: { question: "show", values: ["chart"] },
           needs: [{ on: "export" }],
@@ -313,6 +320,7 @@ describe("a crewmate's decision card under the Decision cards setting", () => {
         {
           id: "table",
           title: "Tabulate the export",
+          kind: "implement",
           goal: "Show the export as a table.",
           when: { question: "show", values: ["table"] },
           review: "It changes what every reading page shows.",
@@ -335,6 +343,10 @@ describe("a crewmate's decision card under the Decision cards setting", () => {
     expect(started.filed.map((entry) => entry.id)).toEqual(["export", "table"]);
     const filed = (title: string) => h.tasks.list().find((row) => row.title === title);
     expect(filed("Chart the export")).toBeUndefined();
+    // The app's choice is no click of the captain's, so no part says "You chose" (INF-9788 finding 1).
+    expect(h.tasks.capture.originAbout(filed("Add the readings export")?.id ?? "")?.kind).not.toBe(
+      "chose",
+    );
     expect(
       h.tasks.policiesOf(h.tasks.get(filed("Tabulate the export")?.id ?? ""))?.rigor.value,
     ).toBe("reviewed");
